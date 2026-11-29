@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	stdpath "path"
+	"strings"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
@@ -278,6 +279,8 @@ func (t *FileTransferTask) RunWithNextTaskCallback(f func(nextTask *FileTransfer
 		if t.DstName != "" {
 			dstName = t.DstName
 		}
+		// Sanitize directory name as well for all drivers
+		dstName = utils.SanitizeFileName(dstName)
 		dstActualPath := stdpath.Join(t.DstActualPath, dstName)
 		if err := op.MakeDir(t.Ctx(), t.DstStorage, dstActualPath); err != nil {
 			return errors.WithMessagef(err, "failed create dst dir [%s]", dstActualPath)
@@ -340,9 +343,20 @@ func (t *FileTransferTask) RunWithNextTaskCallback(f func(nextTask *FileTransfer
 		return errors.WithMessagef(err, "failed get [%s] link", t.SrcActualPath)
 	}
 	// any link provided is seekable
-	streamObj := srcObj
+	// Determine destination name and sanitize it for all drivers
+	dstName := srcObj.GetName()
 	if t.DstName != "" {
-		streamObj = &model.ObjWrapName{Name: t.DstName, Obj: srcObj}
+		dstName = t.DstName
+	}
+	sanitizedName := utils.SanitizeFileName(dstName)
+	if sanitizedName != dstName {
+		log.Infof("copy task sanitized filename: %q -> %q", dstName, sanitizedName)
+		dstName = sanitizedName
+	}
+
+	streamObj := srcObj
+	if dstName != srcObj.GetName() {
+		streamObj = &model.ObjWrapName{Name: dstName, Obj: srcObj}
 	}
 	ss, err := stream.NewSeekableStream(&stream.FileStream{
 		Obj: streamObj,
@@ -354,7 +368,50 @@ func (t *FileTransferTask) RunWithNextTaskCallback(f func(nextTask *FileTransfer
 	}
 	t.SetTotalBytes(ss.GetSize())
 	t.Status = "uploading"
-	return op.Put(context.WithValue(t.Ctx(), conf.SkipHookKey, struct{}{}), t.DstStorage, t.DstActualPath, ss, t.SetProgress)
+	err = op.Put(context.WithValue(t.Ctx(), conf.SkipHookKey, struct{}{}), t.DstStorage, t.DstActualPath, ss, t.SetProgress)
+	if err == nil {
+		return nil
+	}
+
+	// Auto-retry once with stronger sanitization if the error looks like an invalid name rejection
+	if utils.IsLikelyInvalidNameError(err) {
+		// Force a more aggressive unique safe name
+		ext := stdpath.Ext(dstName)
+		base := strings.TrimSuffix(dstName, ext)
+		if base == "" {
+			base = "file"
+		}
+		// Remove any remaining suspicious characters more aggressively
+		safeBase := utils.SanitizeFileName(base)
+		retryName := safeBase + "_" + uuid.NewString()[:8] + ext
+		retryName = utils.SanitizeFileName(retryName)
+
+		log.Warnf("copy task got invalid-name error, auto retry with: %q (original: %q), err: %v", retryName, dstName, err)
+
+		// Need a new stream for the retry
+		_ = ss.Close()
+		link2, srcObj2, err2 := op.Link(t.Ctx(), t.SrcStorage, t.SrcActualPath, model.LinkArgs{})
+		if err2 != nil {
+			return errors.WithMessagef(err, "original put failed and retry link also failed: %v", err2)
+		}
+		retryStreamObj := &model.ObjWrapName{Name: retryName, Obj: srcObj2}
+		ss2, err2 := stream.NewSeekableStream(&stream.FileStream{
+			Obj: retryStreamObj,
+			Ctx: t.Ctx(),
+		}, link2)
+		if err2 != nil {
+			_ = link2.Close()
+			return errors.WithMessagef(err, "original put failed and retry stream also failed: %v", err2)
+		}
+		t.Status = "uploading (auto-renamed)"
+		err2 = op.Put(context.WithValue(t.Ctx(), conf.SkipHookKey, struct{}{}), t.DstStorage, t.DstActualPath, ss2, t.SetProgress)
+		if err2 == nil {
+			log.Infof("copy task auto-rename retry succeeded: %q", retryName)
+			return nil
+		}
+		return errors.WithMessagef(err, "auto-rename retry also failed: %v", err2)
+	}
+	return err
 }
 
 var (

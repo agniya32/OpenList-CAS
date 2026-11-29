@@ -5,6 +5,7 @@ go 1.26.4
 toolchain go1.27.3
 
 require (
+	github.com/mozillazg/go-pinyin v0.20.0
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.1
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.1
 	github.com/KarpelesLab/reflink v1.0.2

@@ -141,7 +141,7 @@ func WrapObjName(obj Obj) Obj {
 	if displayName, ok := obj.(ObjDisplayName); ok {
 		name = displayName.GetDisplayName()
 	}
-	return &ObjWrapName{Name: utils.MappingName(name), Obj: obj}
+	return &ObjWrapName{Name: utils.SanitizeFileName(name), Obj: obj}
 }
 
 func WrapObjsName(objs []Obj) {
