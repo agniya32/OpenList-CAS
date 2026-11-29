@@ -343,15 +343,16 @@ func (t *FileTransferTask) RunWithNextTaskCallback(f func(nextTask *FileTransfer
 		return errors.WithMessagef(err, "failed get [%s] link", t.SrcActualPath)
 	}
 	// any link provided is seekable
-	// Determine destination name and sanitize it for all drivers
+	// Keep original name first (including Chinese). Only light-clean illegal ASCII chars.
 	dstName := srcObj.GetName()
 	if t.DstName != "" {
 		dstName = t.DstName
 	}
-	sanitizedName := utils.SanitizeFileName(dstName)
-	if sanitizedName != dstName {
-		log.Infof("copy task sanitized filename: %q -> %q", dstName, sanitizedName)
-		dstName = sanitizedName
+	// Preemptive: illegal chars only, do NOT convert Chinese to pinyin
+	lightName := utils.SanitizeFileName(dstName)
+	if lightName != dstName {
+		log.Infof("copy task light-sanitized filename: %q -> %q", dstName, lightName)
+		dstName = lightName
 	}
 
 	streamObj := srcObj
@@ -373,22 +374,21 @@ func (t *FileTransferTask) RunWithNextTaskCallback(f func(nextTask *FileTransfer
 		return nil
 	}
 
-	// Auto-retry once with stronger sanitization if the error looks like an invalid name rejection
+	// Only when driver rejects the name: convert Chinese -> pinyin and retry once
 	if utils.IsLikelyInvalidNameError(err) {
-		// Force a more aggressive unique safe name
-		ext := stdpath.Ext(dstName)
-		base := strings.TrimSuffix(dstName, ext)
-		if base == "" {
-			base = "file"
+		retryName := utils.SanitizeFileNameWithPinyin(dstName)
+		if retryName == dstName || retryName == "" {
+			ext := stdpath.Ext(dstName)
+			base := strings.TrimSuffix(retryName, ext)
+			if base == "" {
+				base = "file"
+			}
+			retryName = base + "_" + uuid.NewString()[:8] + ext
+			retryName = utils.SanitizeFileNameWithPinyin(retryName)
 		}
-		// Remove any remaining suspicious characters more aggressively
-		safeBase := utils.SanitizeFileName(base)
-		retryName := safeBase + "_" + uuid.NewString()[:8] + ext
-		retryName = utils.SanitizeFileName(retryName)
 
-		log.Warnf("copy task got invalid-name error, auto retry with: %q (original: %q), err: %v", retryName, dstName, err)
+		log.Warnf("copy task invalid-name error, retry with pinyin name: %q -> %q, err: %v", dstName, retryName, err)
 
-		// Need a new stream for the retry
 		_ = ss.Close()
 		link2, srcObj2, err2 := op.Link(t.Ctx(), t.SrcStorage, t.SrcActualPath, model.LinkArgs{})
 		if err2 != nil {
@@ -403,16 +403,17 @@ func (t *FileTransferTask) RunWithNextTaskCallback(f func(nextTask *FileTransfer
 			_ = link2.Close()
 			return errors.WithMessagef(err, "original put failed and retry stream also failed: %v", err2)
 		}
-		t.Status = "uploading (auto-renamed)"
+		t.Status = "uploading (auto-renamed-pinyin)"
 		err2 = op.Put(context.WithValue(t.Ctx(), conf.SkipHookKey, struct{}{}), t.DstStorage, t.DstActualPath, ss2, t.SetProgress)
 		if err2 == nil {
-			log.Infof("copy task auto-rename retry succeeded: %q", retryName)
+			log.Infof("copy task pinyin-rename retry succeeded: %q", retryName)
 			return nil
 		}
-		return errors.WithMessagef(err, "auto-rename retry also failed: %v", err2)
+		return errors.WithMessagef(err, "pinyin-rename retry also failed: %v", err2)
 	}
 	return err
 }
+
 
 var (
 	CopyTaskManager *tache.Manager[*FileTransferTask]
