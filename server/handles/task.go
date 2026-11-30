@@ -2,6 +2,7 @@ package handles
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
@@ -28,6 +29,11 @@ type TaskInfo struct {
 	EndTime     *time.Time  `json:"end_time"`
 	TotalBytes  int64       `json:"total_bytes"`
 	Error       string      `json:"error"`
+	// Optional fields for transfer tasks (copy/move)
+	DstName       string `json:"dst_name,omitempty"`
+	SrcPath       string `json:"src_path,omitempty"`
+	DstPath       string `json:"dst_path,omitempty"`
+	SuggestedName string `json:"suggested_name,omitempty"` // pinyin suggestion when name error
 }
 
 func getTaskInfo[T task.TaskExtensionInfo](task T) TaskInfo {
@@ -46,7 +52,7 @@ func getTaskInfo[T task.TaskExtensionInfo](task T) TaskInfo {
 		creatorName = task.GetCreator().Username
 		creatorRole = task.GetCreator().Role
 	}
-	return TaskInfo{
+	info := TaskInfo{
 		ID:          task.GetID(),
 		Name:        task.GetName(),
 		Creator:     creatorName,
@@ -59,6 +65,24 @@ func getTaskInfo[T task.TaskExtensionInfo](task T) TaskInfo {
 		TotalBytes:  task.GetTotalBytes(),
 		Error:       errMsg,
 	}
+	// Fill transfer-specific fields when available
+	if ft, ok := any(task).(*fs.FileTransferTask); ok {
+		info.DstName = ft.DstName
+		info.SrcPath = ft.SrcActualPath
+		info.DstPath = ft.DstActualPath
+		// Suggest pinyin name when error looks like invalid filename
+		if errMsg != "" && utils.IsLikelyInvalidNameError(task.GetErr()) {
+			srcBase := ft.SrcActualPath
+			if i := strings.LastIndex(srcBase, "/"); i >= 0 {
+				srcBase = srcBase[i+1:]
+			}
+			if ft.DstName != "" {
+				srcBase = ft.DstName
+			}
+			info.SuggestedName = utils.SanitizeFileNameWithPinyin(srcBase)
+		}
+	}
+	return info
 }
 
 func getTaskInfos[T task.TaskExtensionInfo](tasks []T) []TaskInfo {
@@ -221,7 +245,39 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 			common.SuccessResp(c)
 		})
 	}
+
+	// Rename destination name for a failed/canceled transfer task, then user can retry
+	g.POST("/rename", getTargetedHandler(manager, func(c *gin.Context, t T) {
+		var req struct {
+			DstName string `json:"dst_name"`
+		}
+		if err := c.ShouldBind(&req); err != nil {
+			common.ErrorStrResp(c, "invalid request format", 400)
+			return
+		}
+		req.DstName = strings.TrimSpace(req.DstName)
+		if req.DstName == "" {
+			common.ErrorStrResp(c, "dst_name is required", 400)
+			return
+		}
+		st := t.GetState()
+		if st != tache.StateFailed && st != tache.StateCanceled && st != tache.StateSucceeded {
+			common.ErrorStrResp(c, "only failed/canceled/succeeded tasks can be renamed", 400)
+			return
+		}
+		ft, ok := any(t).(*fs.FileTransferTask)
+		if !ok {
+			common.ErrorStrResp(c, "rename is only supported for copy/move tasks", 400)
+			return
+		}
+		ft.DstName = utils.SanitizeFileName(req.DstName)
+		if persister, ok := any(t).(interface{ Persist() }); ok {
+			persister.Persist()
+		}
+		common.SuccessResp(c, getTaskInfo(t))
+	}))
 }
+
 
 func SetupTaskRoute(g *gin.RouterGroup) {
 	taskRoute(g.Group("/upload"), fs.UploadTaskManager)
