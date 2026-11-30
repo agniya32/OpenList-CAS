@@ -11,6 +11,17 @@ echo "[overlay] manage tasks Compress.tsx"
 mkdir -p "$ROOT/src/pages/manage/tasks"
 cp -f "$OVERLAY_DIR/src/pages/manage/tasks/Compress.tsx" "$ROOT/src/pages/manage/tasks/Compress.tsx"
 
+echo "[overlay] manage tasks Task.tsx (rename button)"
+mkdir -p "$ROOT/src/pages/manage/tasks"
+cp -f "$OVERLAY_DIR/src/pages/manage/tasks/Task.tsx" "$ROOT/src/pages/manage/tasks/Task.tsx"
+
+echo "[overlay] types/task.ts"
+mkdir -p "$ROOT/src/types"
+cp -f "$OVERLAY_DIR/src/types/task.ts" "$ROOT/src/types/task.ts"
+
+echo "[overlay] i18n task rename"
+python3 "$OVERLAY_DIR/patch_i18n_task_rename.py" "$ROOT/src/lang"
+
 API="$ROOT/src/utils/api.ts"
 if ! grep -q 'fsArchiveCompress' "$API"; then
   echo "[overlay] api.ts"
