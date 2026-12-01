@@ -88,8 +88,20 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 	d.resolvedRootFolderID = ""
 	d.rootFolderResolved = false
 
+	// When snippet_proxy is set, route ALL GuangYa account/API traffic through
+	// Cloudflare Snippet (fixes TLS timeout from hosts that cannot reach CN).
+	//   {snippet}/gyp/account/* → https://account.guangyapan.com/*
+	//   {snippet}/gyp/api/*     → https://api.guangyapan.com/*
+	accountURL := accountBaseURL
+	apiURL := apiBaseURL
+	if sp := strings.TrimRight(strings.TrimSpace(d.SnippetProxy), "/"); sp != "" {
+		accountURL = sp + "/gyp/account"
+		apiURL = sp + "/gyp/api"
+		log.Infof("guangyapan: using snippet proxy for account/api: %s", sp)
+	}
+
 	d.accountClient = base.NewRestyClient().
-		SetBaseURL(accountBaseURL).
+		SetBaseURL(accountURL).
 		SetHeader("Accept", "application/json, text/plain, */*").
 		SetHeader("Content-Type", "application/json").
 		SetHeader("X-Device-Model", "chrome%2F147.0.0.0").
@@ -106,7 +118,7 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 		SetHeader("X-Device-Id", d.DeviceID)
 
 	d.apiClient = base.NewRestyClient().
-		SetBaseURL(apiBaseURL).
+		SetBaseURL(apiURL).
 		SetHeader("Accept", "application/json, text/plain, */*").
 		SetHeader("Content-Type", "application/json").
 		SetHeader("Did", d.DeviceID).
