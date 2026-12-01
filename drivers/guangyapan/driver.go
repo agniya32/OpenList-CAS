@@ -2,6 +2,7 @@ package guangyapan
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -234,14 +235,19 @@ func (d *GuangYaPan) Link(ctx context.Context, file model.Obj, args model.LinkAr
 		return nil, err
 	}
 
-	url := strings.TrimSpace(resp.Data.SignedURL)
-	if url == "" {
-		url = strings.TrimSpace(resp.Data.DownloadURL)
+	u := strings.TrimSpace(resp.Data.SignedURL)
+	if u == "" {
+		u = strings.TrimSpace(resp.Data.DownloadURL)
 	}
-	if url == "" {
+	if u == "" {
 		return nil, errors.New("empty download url")
 	}
-	return &model.Link{URL: url}, nil
+	// Cloudflare Snippet short-link (same as OneDrive/Terabox):
+	// {snippet_proxy}/d/{base64url(downloadURL)} → Snippet 302/fetch to OSS/CDN
+	if proxy := strings.TrimRight(strings.TrimSpace(d.SnippetProxy), "/"); proxy != "" {
+		u = proxy + "/d/" + base64.RawURLEncoding.EncodeToString([]byte(u))
+	}
+	return &model.Link{URL: u}, nil
 }
 
 func (d *GuangYaPan) MakeDir(ctx context.Context, parentDir model.Obj, dirName string) error {
