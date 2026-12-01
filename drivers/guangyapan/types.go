@@ -63,7 +63,12 @@ type downloadResp struct {
 	Msg  string `json:"msg"`
 	Data struct {
 		SignedURL   string `json:"signedURL"`
+		SignedUrl2  string `json:"signedUrl"`
 		DownloadURL string `json:"downloadUrl"`
+		DownloadURL2 string `json:"download_url"`
+		URL         string `json:"url"`
+		FileMD5     string `json:"fileMd5"`
+		FileSize    int64  `json:"fileSize"`
 	} `json:"data"`
 }
 
