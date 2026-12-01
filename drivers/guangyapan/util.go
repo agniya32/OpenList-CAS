@@ -85,6 +85,48 @@ func (d *GuangYaPan) postAPI(ctx context.Context, path string, body any, out any
 	return nil
 }
 
+
+func (d *GuangYaPan) postAPIRaw(ctx context.Context, path string, body any) ([]byte, error) {
+	if err := d.ensureAccessToken(ctx); err != nil {
+		return nil, err
+	}
+	if err := d.apiRateLimitWait(ctx, path); err != nil {
+		return nil, err
+	}
+	resp, err := d.apiClient.R().
+		SetContext(ctx).
+		SetHeader("Authorization", "Bearer "+d.AccessToken).
+		SetHeader("Origin", "https://www.guangyapan.com").
+		SetHeader("Referer", "https://www.guangyapan.com/").
+		SetBody(body).
+		Post(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() == 401 || resp.StatusCode() == 403 {
+		if strings.TrimSpace(d.RefreshToken) == "" {
+			return nil, fmt.Errorf("request failed: status=%d body=%s", resp.StatusCode(), resp.String())
+		}
+		if err := d.refreshToken(ctx); err != nil {
+			return nil, err
+		}
+		resp, err = d.apiClient.R().
+			SetContext(ctx).
+			SetHeader("Authorization", "Bearer "+d.AccessToken).
+			SetHeader("Origin", "https://www.guangyapan.com").
+			SetHeader("Referer", "https://www.guangyapan.com/").
+			SetBody(body).
+			Post(path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if resp.IsError() {
+		return nil, fmt.Errorf("request failed: status=%d body=%s", resp.StatusCode(), resp.String())
+	}
+	return resp.Body(), nil
+}
+
 func (d *GuangYaPan) setTempStatus(status string) {
 	if d.statusTimer != nil {
 		d.statusTimer.Stop()
