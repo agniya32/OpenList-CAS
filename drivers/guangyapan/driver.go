@@ -99,6 +99,8 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 		accountURL = sp + "/gyp/account"
 		apiURL = sp + "/gyp/api"
 		log.Infof("guangyapan: using snippet proxy for account/api: %s", sp)
+		// Snippet + CN upstream often needs >30s; avoid client cancel mid-flight.
+		// Applied after clients are built.
 	}
 
 	d.accountClient = base.NewRestyClient().
@@ -128,6 +130,12 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 		SetHeader("Dt", "4").
 		SetHeader("Origin", "https://www.guangyapan.com").
 		SetHeader("Referer", "https://www.guangyapan.com/")
+
+	if sp := strings.TrimRight(strings.TrimSpace(d.SnippetProxy), "/"); sp != "" {
+		// Cloudflare edge → CN API often 3–15s; list with retries needs headroom.
+		d.accountClient.SetTimeout(90 * time.Second).SetRetryCount(2)
+		d.apiClient.SetTimeout(90 * time.Second).SetRetryCount(2)
+	}
 
 	// Priority: access_token -> refresh_token -> sms login.
 	if d.AccessToken != "" {
@@ -211,7 +219,10 @@ func (d *GuangYaPan) List(ctx context.Context, dir model.Obj, args model.ListArg
 			"sortType": d.SortType,
 		}
 		if err := d.postAPI(ctx, "/userres/v1/file/get_file_list", body, &resp); err != nil {
-			return nil, err
+			// fallback to legacy path used by download/upload APIs
+			if err2 := d.postAPI(ctx, "/nd.bizuserres.s/v1/file/get_file_list", body, &resp); err2 != nil {
+				return nil, err
+			}
 		}
 		if !isSuccessMsg(resp.Msg) {
 			return nil, fmt.Errorf("list files failed: code=%d msg=%s", resp.Code, strings.TrimSpace(resp.Msg))
