@@ -3,6 +3,7 @@ package guangyapan
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -115,14 +116,18 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 		SetHeader("X-SDK-Version", "9.0.2").
 		SetHeader("X-Client-Id", d.ClientID).
 		SetHeader("X-Client-Version", "0.0.1").
-		SetHeader("X-Device-Id", d.DeviceID)
+		SetHeader("X-Device-Id", d.DeviceID).
+		SetHeader("Origin", "https://www.guangyapan.com").
+		SetHeader("Referer", "https://www.guangyapan.com/")
 
 	d.apiClient = base.NewRestyClient().
 		SetBaseURL(apiURL).
 		SetHeader("Accept", "application/json, text/plain, */*").
 		SetHeader("Content-Type", "application/json").
 		SetHeader("Did", d.DeviceID).
-		SetHeader("Dt", "4")
+		SetHeader("Dt", "4").
+		SetHeader("Origin", "https://www.guangyapan.com").
+		SetHeader("Referer", "https://www.guangyapan.com/")
 
 	// Priority: access_token -> refresh_token -> sms login.
 	if d.AccessToken != "" {
@@ -240,26 +245,103 @@ func (d *GuangYaPan) Link(ctx context.Context, file model.Obj, args model.LinkAr
 		return nil, err
 	}
 
+	fileID := strings.TrimSpace(file.GetID())
+	if fileID == "" {
+		return nil, errors.New("empty file id")
+	}
+
+	// Official web client sends Origin/Referer; without them some accounts return empty data.
 	var resp downloadResp
 	if err := d.postAPI(ctx, "/nd.bizuserres.s/v1/get_res_download_url", map[string]any{
-		"fileId": file.GetID(),
+		"fileId": fileID,
 	}, &resp); err != nil {
 		return nil, err
 	}
 
-	u := strings.TrimSpace(resp.Data.SignedURL)
+	u := firstNonEmpty(
+		resp.Data.SignedURL,
+		resp.Data.SignedUrl2,
+		resp.Data.DownloadURL,
+		resp.Data.DownloadURL2,
+		resp.Data.URL,
+	)
 	if u == "" {
-		u = strings.TrimSpace(resp.Data.DownloadURL)
+		// Fallback: re-request raw body and dig nested keys (API field names vary).
+		raw, err := d.postAPIRaw(ctx, "/nd.bizuserres.s/v1/get_res_download_url", map[string]any{
+			"fileId": fileID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		u = digDownloadURL(raw)
+		if u == "" {
+			msg := strings.TrimSpace(resp.Msg)
+			if msg == "" {
+				msg = "unknown"
+			}
+			return nil, fmt.Errorf("empty download url (msg=%s code=%d fileId=%s body=%s)", msg, resp.Code, fileID, truncate(string(raw), 300))
+		}
 	}
-	if u == "" {
-		return nil, errors.New("empty download url")
-	}
-	// Cloudflare Snippet short-link (same as OneDrive/Terabox):
+
+	// Cloudflare Snippet short-link:
 	// {snippet_proxy}/d/{base64url(downloadURL)} → Snippet 302/fetch to OSS/CDN
 	if proxy := strings.TrimRight(strings.TrimSpace(d.SnippetProxy), "/"); proxy != "" {
 		u = proxy + "/d/" + base64.RawURLEncoding.EncodeToString([]byte(u))
 	}
 	return &model.Link{URL: u}, nil
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if t := strings.TrimSpace(s); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+
+// digDownloadURL walks a JSON blob for common download URL keys.
+func digDownloadURL(raw []byte) string {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return ""
+	}
+	keys := map[string]struct{}{
+		"signedurl": {}, "signed_url": {}, "downloadurl": {}, "download_url": {}, "url": {},
+	}
+	var found string
+	var walk func(any)
+	walk = func(x any) {
+		if found != "" {
+			return
+		}
+		switch t := x.(type) {
+		case map[string]any:
+			for k, val := range t {
+				lk := strings.ToLower(k)
+				if _, ok := keys[lk]; ok {
+					if s, ok := val.(string); ok && strings.TrimSpace(s) != "" && strings.HasPrefix(strings.TrimSpace(s), "http") {
+						found = strings.TrimSpace(s)
+						return
+					}
+				}
+				walk(val)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return found
 }
 
 func (d *GuangYaPan) MakeDir(ctx context.Context, parentDir model.Obj, dirName string) error {
