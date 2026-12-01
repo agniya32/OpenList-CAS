@@ -46,6 +46,21 @@ func (d *GuangYaPan) apiRateLimitWait(ctx context.Context, path string) error {
 	return value.(*rate.Limiter).Wait(ctx)
 }
 
+
+// apiCtx extends a too-short parent deadline when traffic goes through Snippet.
+func (d *GuangYaPan) apiCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if strings.TrimSpace(d.SnippetProxy) == "" {
+		return ctx, func() {}
+	}
+	const minTTL = 75 * time.Second
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) >= minTTL {
+		return ctx, func() {}
+	}
+	// Parent may be canceled by UI navigation; keep work running briefly for list/link.
+	base := context.WithoutCancel(ctx)
+	return context.WithTimeout(base, minTTL)
+}
+
 func (d *GuangYaPan) postAPI(ctx context.Context, path string, body any, out any) error {
 	if err := d.ensureAccessToken(ctx); err != nil {
 		return err
@@ -53,6 +68,8 @@ func (d *GuangYaPan) postAPI(ctx context.Context, path string, body any, out any
 	if err := d.apiRateLimitWait(ctx, path); err != nil {
 		return err
 	}
+	ctx, cancel := d.apiCtx(ctx)
+	defer cancel()
 	resp, err := d.apiClient.R().
 		SetContext(ctx).
 		SetHeader("Authorization", "Bearer "+d.AccessToken).
@@ -93,6 +110,8 @@ func (d *GuangYaPan) postAPIRaw(ctx context.Context, path string, body any) ([]b
 	if err := d.apiRateLimitWait(ctx, path); err != nil {
 		return nil, err
 	}
+	ctx, cancel := d.apiCtx(ctx)
+	defer cancel()
 	resp, err := d.apiClient.R().
 		SetContext(ctx).
 		SetHeader("Authorization", "Bearer "+d.AccessToken).
