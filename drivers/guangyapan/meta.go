@@ -20,7 +20,7 @@ type Addition struct {
 	PageSize       int    `json:"page_size" type:"number" default:"100"`
 	OrderBy        int    `json:"order_by" type:"number" options:"0,1,2,3,4" default:"3" help:"Sort field used by the file list"`
 	SortType       int    `json:"sort_type" type:"number" options:"0,1" default:"1" help:"Sort direction used by the file list"`
-	SnippetProxy   string `json:"snippet_proxy" help:"Cloudflare Snippet base URL for short-link 302, e.g. https://dl.oooo.ddns-ip.net (path /d/{base64url of signedURL})"`
+	SnippetProxy   string `json:"snippet_proxy" help:"Cloudflare Snippet base, e.g. https://dl.oooo.ddns-ip.net — proxies account (/gyp/account), API (/gyp/api) and downloads (/d/{base64url})"`
 }
 
 var config = driver.Config{
