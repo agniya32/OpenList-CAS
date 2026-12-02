@@ -23,10 +23,37 @@
 
 - `drivers/onedrive`、`drivers/onedrive_app`：`SnippetProxy`、`GetFileById`、`Link()` 包装逻辑
 
-## 5. CI
+## 5. Terabox
 
-- `.github/workflows/beta_release.yml`：产物只上传 GitHub Releases
-- `.github/workflows/sync_upstream.yml`：本同步工作流
+- `drivers/terabox`：`SnippetProxy`、最终 CDN 解析、`wrapSnippetProxy`
+
+## 6. 光鸭 GuangYaPan
+
+- `drivers/guangyapan`：`SnippetProxy`（account `/gyp/account` + api `/gyp/api` + 下载 `/d/`）
+- Origin/Referer、下载字段兼容、Snippet 下超时与 `apiCtx`
+
+## 7. 在线压缩
+
+- `internal/fs/compress.go`
+- `server/handles/archive.go`（`/fs/archive/compress`、`per_item`）
+- `internal/bootstrap/task.go` 中 Compress 任务管理器
+- `compress_task_threads_num` / `compress_min_free_gb` 设置项
+
+## 8. 前端 overlay
+
+- `frontend-overlay/`（压缩菜单、任务页、i18n 等）
+- `.github/workflows/beta_release.yml` 中应用 overlay 的步骤
+
+## 9. Cloudflare Snippet
+
+- `cloudflare-snippet/od_proxy_snippet.js`
+- `cloudflare-snippet/deploy.sh`
+- `cloudflare-snippet/README.md`
+
+## 10. CI
+
+- `.github/workflows/beta_release.yml`：产物上传 GitHub Releases
+- `.github/workflows/sync_upstream.yml`：同步工作流
 
 ## 本地一键同步
 
